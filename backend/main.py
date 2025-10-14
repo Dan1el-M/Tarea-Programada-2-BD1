@@ -6,55 +6,22 @@ from pydantic import BaseModel
 
 # ====== CONFIGURACIÓN (ajusta estos valores) =======================
 DB_SERVER    = "localhost,1433"     # ej: "localhost,1433" o "MIHOST\\SQLEXPRESS"
-DB_NAME      = "Tarea 2 BD1"
+DB_NAMEBD    = "Tarea 2 BD1"
 DB_USER      = "admin"
 DB_PASSWORD  = "admin"
 ODBC_DRIVER  = "ODBC Driver 17 for SQL Server"   # si usas 18, ver nota abajo
 API_CORS_ORIGINS = ["http://localhost:5173"]     # Vite
 # ===================================================================
 
-def get_conn():
-    # nota si usas Driver 18: agrega ;TrustServerCertificate=yes;Encrypt=no
-    extra = ""
-    if "ODBC Driver 18" in ODBC_DRIVER:
-        extra = ";TrustServerCertificate=yes;Encrypt=no"
-    conn_str = (
-        f"DRIVER={{{{ {ODBC_DRIVER} }}}};"
-        f"SERVER={DB_SERVER};DATABASE={DB_NAME};UID={DB_USER};PWD={DB_PASSWORD}{extra}"
+def get_db_connection():
+    connection_string = (
+        f'DRIVER={{ODBC Driver 17 for SQL Server}};'
+        f'SERVER={DB_SERVER};'
+        f'DATABASE={DB_NAMEBD};'
+        f'UID={DB_USER};'
+        f'PWD={DB_PASSWORD}'
     )
-    # autocommit off para que SPs con transacción funcionen como esperan
-    return pyodbc.connect(conn_str, autocommit=False)
-
-def call_sp(conn, sp_name: str, in_params: dict, out_param: str = "outResultCode"):
-    """
-    Ejecuta un SP con parámetro OUTPUT entero (por defecto @outResultCode).
-    Retorna (rows, code). Si el SP no hace SELECT, rows = [].
-    """
-    cur = conn.cursor()
-    named = []
-    values = []
-    for k, v in (in_params or {}).items():
-        named.append(f"@{k}=?")
-        values.append(v)
-    out = cur.var(pyodbc.SQL_INTEGER)
-    named.append(f"@{out_param}=? OUTPUT")
-    values.append(out)
-    sql = f"EXEC {sp_name} " + ", ".join(named)
-    cur.execute(sql, values)
-    try:
-        rows = cur.fetchall()
-    except pyodbc.ProgrammingError:
-        rows = []
-    # Commit aquí para SPs que hagan DML internos (inserciones, etc.)
-    conn.commit()
-    return rows, int(out.value) if out.value is not None else 0
-
-def get_error_text(conn, code: int) -> str:
-    rows, _ = call_sp(conn, "dbo.SP_Error_Get", {"inCodigo": code})
-    if rows:
-        # (Id, Codigo, Descripcion)
-        return rows[0][2]
-    return f"Error {code}"
+    return pyodbc.connect(connection_string)
 
 app = FastAPI(title="API Vacaciones")
 
@@ -69,9 +36,9 @@ app.add_middleware(
 
 @app.get("/")
 def health():
-    return {"ok": True, "service": "API Vacaciones"}
+    return {"ok": True, "service": "API R"}
 
-# ======================= MODELOS =======================
+# ======================= PARAMETROS =======================
 class LoginIn(BaseModel):
     username: str
     password: str
@@ -87,65 +54,48 @@ class MovimientoIn(BaseModel):
     monto: float
     username: str  # quien postea
 
+class Request(BaseModel):
+    idEmpleado: int
+    fechaInicio: str  # 'YYYY-MM-DD'
+    fechaFin: str    # 'YYYY-MM-DD'
+    username: str    # quien postea
+
 # ===================== ENDPOINTS =======================
 
-@app.post("/auth/login")
-def login(body: LoginIn, request: Request):
-    ip = request.client.host
-    with get_conn() as conn:
-        # Ajusta los nombres si tu SP usa otros parámetros (p. ej. @inUsername en vez de @Username)
-        _, code = call_sp(conn, "dbo.SP_Login",
-                          {"Username": body.username, "Password": body.password, "inIP": ip})
-        if code != 0:
-            raise HTTPException(400, detail=get_error_text(conn, code))
-        return {"ok": True, "username": body.username}
+@app.post("/login")
+async def login(body: LoginIn):
+    try:
+        conexion = get_db_connection()
+        ejecutar = conexion.cursor()
+        ip = "<IP_ADDRESS>"
 
-@app.get("/empleados")
-def listar_empleados(filtro: str | None = None):
-    with get_conn() as conn:
-        rows, code = call_sp(conn, "dbo.SP_ListarEmpleados", {"inFiltro": filtro or ""})
-        if code != 0:
-            raise HTTPException(400, detail=get_error_text(conn, code))
-        cols = [
-            "Id","ValorDocumentoIdentidad","Nombre","IdPuesto","NombrePuesto",
-            "SalarioxHora","FechaContratacion","SaldoVacaciones","EsActivo"
-        ]
-        return [dict(zip(cols, r)) for r in rows]
+        # Llamar al procedimiento almacenado
+        ejecutar.execute(
+            "EXEC dbo.SP_Login @Username=?, @Password=?, @IP=?",
+            (body.username, body.password, ip)
+        )
+       
+        result = ejecutar.fetchone()
+        print(result)
+        if result:
+            resultado, mensaje, id = result
+            
+            if resultado == 0:
+                return {"success": True, "message": mensaje, "id": id}
+            else:
+                raise HTTPException(status_code=400, detail=mensaje)
+        
+        conexion.commit()
+        
+    except HTTPException:
+        raise
+    except Exception as error:
+        print(f'Error logear: {error}')
+        raise HTTPException(status_code=500, detail='Error interno del servidor')
+    finally:
+        if 'cursor' in locals():
+            ejecutar.close()
+        if 'conn' in locals():
+            conexion.close()
 
-@app.post("/empleados")
-def insertar_empleado(body: EmpleadoIn):
-    with get_conn() as conn:
-        _, code = call_sp(conn, "dbo.SP_InsertarEmpleado", {
-            "inValorDocumentoIdentidad": body.valorDocumentoIdentidad,
-            "inNombre": body.nombre,
-            "inIdPuesto": body.idPuesto,
-            "inFechaContratacion": body.fechaContratacion
-        })
-        if code != 0:
-            raise HTTPException(400, detail=get_error_text(conn, code))
-        return {"ok": True}
 
-@app.get("/empleados/{id_empleado}/movimientos")
-def listar_movimientos(id_empleado: int):
-    with get_conn() as conn:
-        rows, code = call_sp(conn, "dbo.SP_ListarMovimientosPorEmpleado", {"inIdEmpleado": id_empleado})
-        if code != 0:
-            raise HTTPException(400, detail=get_error_text(conn, code))
-        cols = ["IdMovimiento","Fecha","IdTipoMovimiento","TipoMovimiento",
-                "Monto","NuevoSaldo","PostByUser","PostInIP","PostTime"]
-        return [dict(zip(cols, r)) for r in rows]
-
-@app.post("/empleados/{id_empleado}/movimientos")
-def insertar_movimiento(id_empleado: int, body: MovimientoIn, request: Request):
-    ip = request.client.host
-    with get_conn() as conn:
-        _, code = call_sp(conn, "dbo.SP_InsertarMovimiento", {
-            "inIdEmpleado": id_empleado,
-            "inIdTipoMovimiento": body.idTipoMovimiento,
-            "inMonto": body.monto,
-            "inUserName": body.username,  # así lo definimos en el SP
-            "inIP": ip
-        })
-        if code != 0:
-            raise HTTPException(400, detail=get_error_text(conn, code))
-        return {"ok": True}
