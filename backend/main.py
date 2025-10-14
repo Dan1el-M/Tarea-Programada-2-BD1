@@ -67,35 +67,48 @@ async def login(body: LoginIn):
     try:
         conexion = get_db_connection()
         ejecutar = conexion.cursor()
-        ip = "<IP_ADDRESS>"
+        ip = "127.0.0.1"  # o usa request.client.host si quieres hacerlo dinámico
 
-        # Llamar al procedimiento almacenado
-        ejecutar.execute(
-            "EXEC dbo.SP_Login @Username=?, @Password=?, @IP=?",
-            (body.username, body.password, ip)
-        )
-       
-        result = ejecutar.fetchone()
-        print(result)
-        if result:
-            resultado, mensaje, id = result
-            
-            if resultado == 0:
-                return {"success": True, "message": mensaje, "id": id}
-            else:
-                raise HTTPException(status_code=400, detail=mensaje)
-        
+        sql = """
+        DECLARE @uid INT, @rc INT, @tiempo INT;
+        EXEC dbo.SP_Login
+            @Username = ?, @Password = ?, @IP = ?,
+            @UserId = @uid OUTPUT, @CodigoError = @rc OUTPUT, @TiempoRestante = @tiempo OUTPUT;
+        SELECT @uid AS uid, @rc AS rc, @tiempo AS tiempo;
+        """
+        ejecutar.execute(sql, (body.username, body.password, ip))
+        row = ejecutar.fetchone()
+
+        if not row:
+            raise HTTPException(status_code=500, detail="Sin respuesta de SP_Login")
+
+        uid, rc, tiempo = row.uid, row.rc, row.tiempo
         conexion.commit()
-        
+
+        mensajes = {
+            0: "Login exitoso",
+            50001: "Usuario no existe",
+            50002: "Contraseña incorrecta",
+            50003: f"(“Demasiados intentos de login, intente de nuevo dentro de {tiempo} minutos",
+            50008: "Error interno en la base de datos",
+        }
+        mensaje = mensajes.get(rc, f"Error desconocido ({rc})")
+
+        if rc != 0:
+            raise HTTPException(status_code=400, detail=mensaje)
+
+        return {"success": True, "message": mensaje, "userId": uid}
+
+
+
     except HTTPException:
         raise
     except Exception as error:
         print(f'Error logear: {error}')
         raise HTTPException(status_code=500, detail='Error interno del servidor')
     finally:
-        if 'cursor' in locals():
+        if 'ejecutar' in locals():
             ejecutar.close()
-        if 'conn' in locals():
+        if 'conexion' in locals():
             conexion.close()
-
 

@@ -32,6 +32,7 @@ async function login() {
       password: password.value,
     });
 
+    console.log(data.success);
     if (data.success == true) {
       console.log("Bienvenido " + username.value);
       alert("Bienvenido " + username.value);
