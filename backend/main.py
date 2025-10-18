@@ -34,20 +34,68 @@ app.add_middleware(
     allow_credentials=True,
 )
 
+# ---------- helpers de ejecución con OUTPUT ----------
+def exec_sp_with_rows(conn, sql, params):
+    cur = conn.cursor()
+    cur.execute(sql, params)
+    # primer resultset (filas)
+    cols = [c[0] for c in cur.description] if cur.description else []
+    rows = [dict(zip(cols, r)) for r in cur.fetchall()]
+    # segundo resultset (código)
+    if not cur.nextset() or not cur.description:
+        raise HTTPException(500, "SP no devolvió código")
+    rc = cur.fetchone()[0]
+    return rows, rc
+
+def exec_sp_rc(conn, sql, params):
+    cur = conn.cursor()
+    cur.execute(sql, params)
+    rc = cur.fetchone()[0]
+    conn.commit()
+    return rc
+
 @app.get("/")
 def health():
     return {"ok": True, "service": "API R"}
+
+
+# ---------- listar (con filtro opcional) ----------
+@app.get("/empleados")
+def empleados_list(filtro: str = ""):
+    with get_db_connection() as conn:
+        sql = """
+        DECLARE @rc INT;
+        EXEC dbo.SP_ListarEmpleados
+             @inFiltro = ?,
+             @outResultCode = @rc OUTPUT;
+        SELECT @rc AS rc;
+        """
+        rows, rc = exec_sp_with_rows(conn, sql, (filtro,))
+        if rc != 0:
+            raise HTTPException(400, f"SP_ListarEmpleados retornó {rc}")
+        return rows
+
+# ---------- consultar por id ----------
+@app.get("/empleados/{id_empleado}")
+def empleados_get(id_empleado: int):
+    with get_db_connection() as conn:
+        sql = """
+        DECLARE @rc INT;
+        EXEC dbo.SP_ConsultarEmpleado
+             @inIdEmpleado = ?,
+             @outResultCode = @rc OUTPUT;
+        SELECT @rc AS rc;
+        """
+        rows, rc = exec_sp_with_rows(conn, sql, (id_empleado,))
+        if rc != 0:
+            raise HTTPException(404, f"No encontrado (rc={rc})")
+        return rows[0] if rows else {}
+
 
 # ======================= PARAMETROS =======================
 class LoginIn(BaseModel):
     username: str
     password: str
-
-class EmpleadoIn(BaseModel):
-    valorDocumentoIdentidad: str
-    nombre: str
-    idPuesto: int
-    fechaContratacion: str  # 'YYYY-MM-DD'
 
 class MovimientoIn(BaseModel):
     idTipoMovimiento: int
@@ -59,6 +107,19 @@ class Request(BaseModel):
     fechaInicio: str  # 'YYYY-MM-DD'
     fechaFin: str    # 'YYYY-MM-DD'
     username: str    # quien postea
+
+class EmpleadoIn(BaseModel):
+    valorDocumentoIdentidad: int
+    nombre: str
+    idPuesto: int
+    fechaContratacion: str  # 'YYYY-MM-DD'
+
+class EmpleadoUpdate(BaseModel):
+    empleadoId: int
+    valorDocumentoIdentidad: int
+    nombre: str
+    idPuesto: int
+    userId: int = 1  # si aún no manejas sesión, deja 1
 
 # ===================== ENDPOINTS =======================
 
@@ -112,3 +173,72 @@ async def login(body: LoginIn):
         if 'conexion' in locals():
             conexion.close()
 
+ # ---------- insertar ----------
+@app.post("/empleados")
+def empleados_create(body: EmpleadoIn):
+    with get_db_connection() as conn:
+        sql = """
+        DECLARE @rc INT;
+        EXEC dbo.SP_InsertarEmpleado
+             @inValorDocumentoIdentidad = ?,
+             @inNombre = ?,
+             @inIdPuesto = ?,
+             @inFechaContratacion = ?,
+             @outResultCode = @rc OUTPUT;
+        SELECT @rc AS rc;
+        """
+        rc = exec_sp_rc(conn, sql, (
+            body.valorDocumentoIdentidad,
+            body.nombre,
+            body.idPuesto,
+            body.fechaContratacion
+        ))
+        if rc != 0:
+            raise HTTPException(400, f"SP_InsertarEmpleado retornó {rc}")
+        return {"ok": True}
+
+# ---------- actualizar ----------
+@app.put("/empleados/{id_empleado}")
+def empleados_update(id_empleado: int, body: EmpleadoUpdate, request: Request):
+    with get_db_connection() as conn:
+        ip = request.client.host or "127.0.0.1"
+        sql = """
+        DECLARE @rc INT;
+        EXEC dbo.SP_ActualizarEmpleado
+             @inEmpleadoId = ?,
+             @inValorDocumentoIdentidad = ?,
+             @inNombre = ?,
+             @inIdPuesto = ?,
+             @inUserId = ?,
+             @inIP = ?,
+             @outResultCode = @rc OUTPUT;
+        SELECT @rc AS rc;
+        """
+        rc = exec_sp_rc(conn, sql, (
+            id_empleado,
+            body.valorDocumentoIdentidad,
+            body.nombre,
+            body.idPuesto,
+            body.userId,
+            ip
+        ))
+        if rc != 0:
+            raise HTTPException(400, f"SP_ActualizarEmpleado retornó {rc}")
+        return {"ok": True}
+
+# ---------- borrado lógico ----------
+@app.delete("/empleados/{id_empleado}")
+def empleados_delete(id_empleado: int):
+    with get_db_connection() as conn:
+        sql = """
+        DECLARE @rc INT;
+        EXEC dbo.SP_BorrarEmpleadoLogico
+             @inIdEmpleado = ?,
+             @inUsuario = ?,   -- texto del usuario que realiza
+             @outResultCode = @rc OUTPUT;
+        SELECT @rc AS rc;
+        """
+        rc = exec_sp_rc(conn, sql, (id_empleado, "admin"))
+        if rc != 0:
+            raise HTTPException(400, f"SP_BorrarEmpleadoLogico retornó {rc}")
+        return {"ok": True}
