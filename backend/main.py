@@ -2,7 +2,8 @@
 import pyodbc
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, constr
+from typing import Annotated
 from datetime import datetime
 
 # ====== CONFIGURACIÓN (ajusta estos valores) =======================
@@ -28,10 +29,7 @@ app = FastAPI(title="API Vacaciones")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173"
-    ],  # O usa ["*"] si es solo para desarrollo
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -65,6 +63,22 @@ def normalize_date(s: str) -> str:
         except ValueError:
             continue
     raise HTTPException(400, detail="Formato de fecha inválido. Use YYYY-MM-DD o DD/MM/YYYY.")
+
+def get_error_text(conn: pyodbc.Connection, code: int) -> str:
+    """
+    Devuelve el texto descriptivo asociado a un código de error (por ejemplo, 50001)
+    desde la tabla DBErrors. Si no se encuentra, retorna un mensaje genérico.
+    """
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute("SELECT TextoError FROM dbo.DBErrors WHERE CodigoError = ?", code)
+            row = cursor.fetchone()
+            if row and row[0]:
+                return row[0]
+            else:
+                return f"Error desconocido (código {code})"
+    except Exception as e:
+        return f"Error al consultar descripción del código {code}: {e}"
 
 @app.get("/")
 def health():
@@ -130,10 +144,8 @@ class SolicitudVacaciones(BaseModel):
 
 class EmpleadoIn(BaseModel):
     valorDocumentoIdentidad: int
-    nombre: str
+    nombre: Annotated[str, Field(min_length=1, strip_whitespace=True)]
     idPuesto: int
-    fechaContratacion: str  # 'YYYY-MM-DD'
-
 class EmpleadoUpdate(BaseModel):
     empleadoId: int
     valorDocumentoIdentidad: int
@@ -196,24 +208,25 @@ async def login(body: LoginIn):
  # ---------- insertar ----------
 @app.post("/empleados")
 def insertar_empleado(body: EmpleadoIn):
-    print("🛰️ Datos recibidos del frontend:")
-    print(body.dict())   # convierte el modelo Pydantic a diccionario
     with get_db_connection() as conn:
-        try:
-            fecha = normalize_date(body.fechaContratacion)
-            _, code = exec_sp_rc(conn, "dbo.SP_InsertarEmpleado", {
-                "inValorDocumentoIdentidad": body.valorDocumentoIdentidad,
-                "inNombre": body.nombre,
-                "inIdPuesto": body.idPuesto,
-                "inFechaContratacion": fecha,   # <-- ISO
-            })
-            if code != 0:
-                raise HTTPException(400, detail=get_error_text(conn, code))
-            return {"ok": True}
-        except pyodbc.Error as ex:
-            # Mensaje SQL legible
-            msg = str(ex)
-            raise HTTPException(500, detail=f"Error BD: {msg}")
+        sql = """
+        DECLARE @rc INT;
+        EXEC dbo.SP_InsertarEmpleado
+             @inValorDocumentoIdentidad = ?,
+             @inNombre                  = ?,
+             @inIdPuesto                = ?,
+             @outResultCode             = @rc OUTPUT;
+        SELECT @rc AS rc;
+        """
+        rc = exec_sp_rc(conn, sql, (
+            body.valorDocumentoIdentidad,
+            body.nombre,
+            body.idPuesto,
+        ))
+        if rc != 0:
+            # usa tu tabla DBErrors para texto amigable
+            raise HTTPException(400, detail=get_error_text(conn, rc))
+        return {"ok": True}
 
 # ---------- actualizar ----------
 @app.put("/empleados/{id_empleado}")

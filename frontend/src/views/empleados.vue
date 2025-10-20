@@ -217,6 +217,7 @@ async function save() {
   try {
     if (!form.value.id) {
       // INSERTAR (sin fecha de contratación)
+
       await api.post("/empleados", {
         valorDocumentoIdentidad: form.value.valorDocumentoIdentidad,
         nombre: form.value.nombre.trim(),
