@@ -3,6 +3,7 @@ import pyodbc
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
+from datetime import datetime
 
 # ====== CONFIGURACIÓN (ajusta estos valores) =======================
 DB_SERVER    = "localhost,1433"     # ej: "localhost,1433" o "MIHOST\\SQLEXPRESS"
@@ -25,15 +26,16 @@ def get_db_connection():
 
 app = FastAPI(title="API Vacaciones")
 
-# CORS para permitir llamadas desde tu Vite
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=API_CORS_ORIGINS,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173"
+    ],  # O usa ["*"] si es solo para desarrollo
+    allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    allow_credentials=True,
 )
-
 # ---------- helpers de ejecución con OUTPUT ----------
 def exec_sp_with_rows(conn, sql, params):
     cur = conn.cursor()
@@ -53,6 +55,16 @@ def exec_sp_rc(conn, sql, params):
     rc = cur.fetchone()[0]
     conn.commit()
     return rc
+
+def normalize_date(s: str) -> str:
+    if not s:
+        raise HTTPException(400, detail="Fecha de contratación requerida.")
+    for fmt in ("%Y-%m-%d", "%d/%m/%Y", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(s, fmt).strftime("%Y-%m-%d")
+        except ValueError:
+            continue
+    raise HTTPException(400, detail="Formato de fecha inválido. Use YYYY-MM-DD o DD/MM/YYYY.")
 
 @app.get("/")
 def health():
@@ -90,6 +102,14 @@ def empleados_get(id_empleado: int):
         if rc != 0:
             raise HTTPException(404, f"No encontrado (rc={rc})")
         return rows[0] if rows else {}
+    
+
+@app.get("/puestos")
+def listar_puestos():
+    with get_db_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT Id, Nombre FROM dbo.Puesto ORDER BY Nombre ASC;")
+        return [{"id": r[0], "nombre": r[1]} for r in cur.fetchall()]
 
 
 # ======================= PARAMETROS =======================
@@ -102,7 +122,7 @@ class MovimientoIn(BaseModel):
     monto: float
     username: str  # quien postea
 
-class Request(BaseModel):
+class SolicitudVacaciones(BaseModel):
     idEmpleado: int
     fechaInicio: str  # 'YYYY-MM-DD'
     fechaFin: str    # 'YYYY-MM-DD'
@@ -175,27 +195,25 @@ async def login(body: LoginIn):
 
  # ---------- insertar ----------
 @app.post("/empleados")
-def empleados_create(body: EmpleadoIn):
+def insertar_empleado(body: EmpleadoIn):
+    print("🛰️ Datos recibidos del frontend:")
+    print(body.dict())   # convierte el modelo Pydantic a diccionario
     with get_db_connection() as conn:
-        sql = """
-        DECLARE @rc INT;
-        EXEC dbo.SP_InsertarEmpleado
-             @inValorDocumentoIdentidad = ?,
-             @inNombre = ?,
-             @inIdPuesto = ?,
-             @inFechaContratacion = ?,
-             @outResultCode = @rc OUTPUT;
-        SELECT @rc AS rc;
-        """
-        rc = exec_sp_rc(conn, sql, (
-            body.valorDocumentoIdentidad,
-            body.nombre,
-            body.idPuesto,
-            body.fechaContratacion
-        ))
-        if rc != 0:
-            raise HTTPException(400, f"SP_InsertarEmpleado retornó {rc}")
-        return {"ok": True}
+        try:
+            fecha = normalize_date(body.fechaContratacion)
+            _, code = exec_sp_rc(conn, "dbo.SP_InsertarEmpleado", {
+                "inValorDocumentoIdentidad": body.valorDocumentoIdentidad,
+                "inNombre": body.nombre,
+                "inIdPuesto": body.idPuesto,
+                "inFechaContratacion": fecha,   # <-- ISO
+            })
+            if code != 0:
+                raise HTTPException(400, detail=get_error_text(conn, code))
+            return {"ok": True}
+        except pyodbc.Error as ex:
+            # Mensaje SQL legible
+            msg = str(ex)
+            raise HTTPException(500, detail=f"Error BD: {msg}")
 
 # ---------- actualizar ----------
 @app.put("/empleados/{id_empleado}")
@@ -228,17 +246,25 @@ def empleados_update(id_empleado: int, body: EmpleadoUpdate, request: Request):
 
 # ---------- borrado lógico ----------
 @app.delete("/empleados/{id_empleado}")
-def empleados_delete(id_empleado: int):
+def empleados_delete(id_empleado: int, request: Request):
+    ip = request.client.host or "127.0.0.1"
+    user_id = 1  # o el usuario real si ya lo tienes
+
     with get_db_connection() as conn:
-        sql = """
-        DECLARE @rc INT;
-        EXEC dbo.SP_BorrarEmpleadoLogico
-             @inIdEmpleado = ?,
-             @inUsuario = ?,   -- texto del usuario que realiza
-             @outResultCode = @rc OUTPUT;
-        SELECT @rc AS rc;
-        """
-        rc = exec_sp_rc(conn, sql, (id_empleado, "admin"))
-        if rc != 0:
-            raise HTTPException(400, f"SP_BorrarEmpleadoLogico retornó {rc}")
-        return {"ok": True}
+        cur = conn.cursor()
+        cur.execute("""
+            DECLARE @rc INT;
+            EXEC dbo.SP_BorrarEmpleadoLogico
+                @inIdEmpleado = ?,
+                @inUsuario    = ?,   -- INT o VARCHAR según tu SP
+                @inIP         = ?,
+                @outResultCode = @rc OUTPUT;
+            SELECT @rc AS rc;
+        """, (id_empleado, user_id, ip))
+        rc = cur.fetchone()[0]
+        conn.commit()
+
+    if rc != 0:
+        raise HTTPException(400, detail=f"SP_BorrarEmpleadoLogico retornó {rc}")
+
+    return {"ok": True, "id": id_empleado}
