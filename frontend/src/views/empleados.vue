@@ -287,14 +287,22 @@ async function save() {
 }
 
 async function del(id) {
-  if (!confirm("¿Borrar este empleado (lógico)?")) return;
+  const ok = confirm("¿Borrar este empleado (lógico)?");
+
+  // llama siempre al backend: con confirm=true borra; con confirm=false solo registra evento 9
+  const url = `/empleados/${id}?confirm=${ok ? 'true' : 'false'}`;
+
   try {
-    await api.delete(`/empleados/${id}`);
-    await load();
+    await api.delete(url);
+    if (ok) {
+      // solo recargar si se borró
+      await load();
+    }
   } catch (e) {
     error.value = e?.response?.data?.detail || e.message;
   }
 }
+
 
 /* ===== Acciones: movimientos (R5/R6) ===== */
 async function loadTiposMovimiento() {
