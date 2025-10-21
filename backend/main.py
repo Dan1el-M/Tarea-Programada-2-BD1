@@ -7,7 +7,7 @@ from typing import Annotated
 from datetime import datetime
 
 # ====== CONFIGURACIÓN (ajusta estos valores) =======================
-DB_SERVER    = "localhost,1433"     # ej: "localhost,1433" o "MIHOST\\SQLEXPRESS"
+DB_SERVER    = "25.4.109.245,1433"     # ej: "localhost,1433" o "MIHOST\\SQLEXPRESS"
 DB_NAMEBD    = "Tarea 2 BD1"
 DB_USER      = "admin"
 DB_PASSWORD  = "admin"
@@ -50,9 +50,22 @@ def exec_sp_with_rows(conn, sql, params):
 def exec_sp_rc(conn, sql, params):
     cur = conn.cursor()
     cur.execute(sql, params)
-    rc = cur.fetchone()[0]
+    rc = None
+    while True:
+        if cur.description:
+            cols = [c[0].lower() for c in cur.description]
+            if len(cols) == 1 and cols[0] == "rc":
+                rc = cur.fetchone()[0]
+                break
+            else:
+                cur.fetchall()  # descarta p.ej. SCOPE_IDENTITY()
+        if not cur.nextset():
+            break
+    if rc is None:
+        raise HTTPException(500, "SP no devolvió código")
     conn.commit()
     return rc
+
 
 def normalize_date(s: str) -> str:
     if not s:
@@ -67,11 +80,11 @@ def normalize_date(s: str) -> str:
 def get_error_text(conn: pyodbc.Connection, code: int) -> str:
     """
     Devuelve el texto descriptivo asociado a un código de error (por ejemplo, 50001)
-    desde la tabla DBErrors. Si no se encuentra, retorna un mensaje genérico.
+    desde la tabla DBError. Si no se encuentra, retorna un mensaje genérico.
     """
     try:
         with conn.cursor() as cursor:
-            cursor.execute("SELECT TextoError FROM dbo.DBErrors WHERE CodigoError = ?", code)
+            cursor.execute("SELECT TextoError FROM dbo.DBError WHERE CodigoError = ?", code)
             row = cursor.fetchone()
             if row and row[0]:
                 return row[0]
@@ -132,6 +145,13 @@ class LoginIn(BaseModel):
     password: str
 
 class MovimientoIn(BaseModel):
+    idTipoMovimiento: int
+    monto: float
+    username: str  # quien postea
+
+
+# --- Insertar movimiento de vacaciones ---     //////////////////////////      Isertado acá 
+class MovimientoCreate(BaseModel):
     idTipoMovimiento: int
     monto: float
     username: str  # quien postea
@@ -290,3 +310,54 @@ def empleados_delete(id_empleado: int, request: Request):
         raise HTTPException(400, detail=f"SP_BorrarEmpleadoLogico retornó {rc}")
 
     return {"ok": True, "id": id_empleado}
+
+
+#----------- Moviemientos de Vacaciones ----------
+
+# --- Listar movimientos de un empleado ---
+@app.get("/empleados/{id_empleado}/movimientos")
+def movimientos_list(id_empleado: int):
+    with get_db_connection() as conn:
+        sql = """
+        DECLARE @rc INT;
+        EXEC dbo.SP_ListarMovimientosPorEmpleado
+             @inIdEmpleado = ?,
+             @outResultCode = @rc OUTPUT;
+        SELECT @rc AS rc;
+        """
+        rows, rc = exec_sp_with_rows(conn, sql, (id_empleado,))
+        if rc != 0:
+            # opcional: mensaje amistoso desde tabla Error/DBErrors
+            raise HTTPException(400, detail=get_error_text(conn, rc))
+        return rows
+
+
+@app.post("/empleados/{id_empleado}/movimientos")
+def movimientos_insert(id_empleado: int, body: MovimientoCreate, request: Request):
+    with get_db_connection() as conn:
+        ip = request.client.host or "127.0.0.1"
+        sql = """
+        DECLARE @rc INT;
+        EXEC dbo.SP_InsertarMovimiento
+             @inIdEmpleado      = ?,
+             @inIdTipoMovimiento= ?,
+             @inMonto           = ?,
+             @inUserName        = ?,
+             @inIP              = ?,
+             @outResultCode     = @rc OUTPUT;
+        SELECT @rc AS rc;
+        """
+        rc = exec_sp_rc(conn, sql, (id_empleado, body.idTipoMovimiento, body.monto, body.username, ip))
+        if rc != 0:
+            raise HTTPException(400, detail=get_error_text(conn, rc))
+        return {"ok": True}
+    
+#este aun no se usa pero lo dejo listo (me los recomendo chatgpt)
+@app.get("/tipos-movimiento")
+def listar_tipos_movimiento():
+    with get_db_connection() as conn:
+        cur = conn.cursor()
+        cur.execute("SELECT Id, Nombre, TipoAccion FROM dbo.TipoMovimiento ORDER BY Nombre ASC;")
+        return [{"id": r[0], "nombre": r[1], "tipoAccion": r[2]} for r in cur.fetchall()]
+
+
