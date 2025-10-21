@@ -63,6 +63,8 @@
               <td>{{ e.SaldoVacaciones }}</td>
               <td class="actions-cell">
                 <button class="btn btn-sm" @click="openEdit(e)">Editar</button>
+                <button class="btn btn-sm" @click="openMovs(e)">Ver movs</button>
+                <button class="btn btn-sm btn-primary" @click="openNewMov(e)">Insertar mov</button>
                 <button class="btn btn-sm btn-danger" @click="del(e.Id)">Borrar</button>
               </td>
             </tr>
@@ -106,6 +108,84 @@
         </footer>
       </form>
     </dialog>
+
+    <!-- Dialog: Ver movimientos (R5) -->
+    <dialog ref="dlgMovs" class="modal">
+      <div class="modal-body" style="min-width:560px">
+        <h3>Movimientos — {{ movsEmpleado.Nombre }} ({{ movsEmpleado.ValorDocumentoIdentidad }})</h3>
+        <p style="margin:0 0 8px">Saldo actual: <b>{{ movsEmpleado.SaldoVacaciones }}</b></p>
+        <p v-if="movErr" class="error">{{ movErr }}</p>
+
+        <div class="table-wrap" style="max-height:360px">
+          <table class="table">
+            <thead>
+              <tr>
+                <th>Fecha</th>
+                <th>Tipo</th>
+                <th>Monto</th>
+                <th>Nuevo saldo</th>
+                <th>Usuario</th>
+                <th>IP</th>
+                <th>Estampa</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="m in movs" :key="m.IdMovimiento || (m.PostTime + m.Fecha)">
+                <td>{{ (m.Fecha || '').substring(0,10) }}</td>
+                <td>{{ m.TipoMovimiento }}</td>
+                <td>{{ m.Monto }}</td>
+                <td>{{ m.NuevoSaldo }}</td>
+                <td>{{ m.PostByUser }}</td>
+                <td>{{ m.PostInIP }}</td>
+                <td>{{ m.PostTime }}</td>
+              </tr>
+              <tr v-if="!movs.length"><td colspan="7" class="empty">Sin movimientos</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <footer class="actions">
+          <button class="btn" @click="dlgMovs.close()">Cerrar</button>
+          <button class="btn btn-primary" @click="openNewMov(movsEmpleado)">Insertar movimiento</button>
+        </footer>
+      </div>
+    </dialog>
+
+    <!-- Dialog: Insertar movimiento (R6) -->
+    <dialog ref="dlgNewMov" class="modal">
+      <form @submit.prevent="saveMov" class="modal-body">
+        <h3>Insertar movimiento</h3>
+        <p style="margin:0 0 8px">
+          {{ movsEmpleado.Nombre }} — {{ movsEmpleado.ValorDocumentoIdentidad }} |
+          Saldo actual: <b>{{ movsEmpleado.SaldoVacaciones }}</b>
+        </p>
+
+        <label>
+          <span>Tipo de movimiento</span>
+          <select v-model.number="movForm.idTipoMovimiento" class="input">
+            <option value="" disabled>Seleccione…</option>
+            <option v-for="t in tiposMovimiento" :key="t.id" :value="t.id">{{ t.nombre }}</option>
+          </select>
+        </label>
+
+        <label>
+          <span>Monto</span>
+          <input v-model.number="movForm.monto" class="input" type="number" min="0.5" step="0.5" />
+        </label>
+
+        <label>
+          <span>Usuario</span>
+          <input v-model.trim="movForm.username" class="input" />
+        </label>
+
+        <p v-if="movErr" class="error">{{ movErr }}</p>
+
+        <footer class="actions">
+          <button type="button" class="btn" @click="dlgNewMov.close()">Cancelar</button>
+          <button type="submit" class="btn btn-primary" :disabled="!movForm.idTipoMovimiento || !movForm.monto">Guardar</button>
+        </footer>
+      </form>
+    </dialog>
   </section>
 </template>
 
@@ -113,6 +193,7 @@
 import { ref, computed, onMounted } from "vue";
 import api from "../axios";
 
+/* ===== Estado base (empleados) ===== */
 const q = ref("");
 const rows = ref([]);
 const error = ref("");
@@ -159,6 +240,17 @@ const allSelected = computed(
   () => rows.value.length > 0 && selectedIds.value.length === rows.value.length
 );
 
+/* ===== Estado para Movimientos (R5/R6) ===== */
+const dlgMovs = ref(null);
+const dlgNewMov = ref(null);
+const movs = ref([]);
+const movErr = ref("");
+const movsEmpleado = ref({ Id: null, Nombre: "", ValorDocumentoIdentidad: null, SaldoVacaciones: 0 });
+
+const movForm = ref({ idEmpleado: null, idTipoMovimiento: null, monto: null, username: "UsuarioScripts" });
+const tiposMovimiento = ref([]);
+
+/* ===== Acciones: empleados ===== */
 function toggleAll(e) {
   selectedIds.value = e.target.checked ? rows.value.map((r) => r.Id) : [];
 }
@@ -188,12 +280,7 @@ async function loadPuestos() {
 
 function openNew() {
   valErr.value = {};
-  form.value = {
-    id: null,
-    valorDocumentoIdentidad: null,
-    nombre: "",
-    idPuesto: null,
-  };
+  form.value = { id: null, valorDocumentoIdentidad: null, nombre: "", idPuesto: null };
   formCedula.value = "";
   dlg.value.showModal();
 }
@@ -216,7 +303,6 @@ function close() {
 
 function validarFormulario() {
   valErr.value = {};
-
   const ced = formCedula.value.trim();
   const nom = (form.value.nombre || "").trim();
 
@@ -263,7 +349,6 @@ async function save() {
         idPuesto: form.value.idPuesto,
       });
     } else {
-      // EDITAR (sin fecha de contratación)
       await api.put(`/empleados/${form.value.id}`, {
         empleadoId: form.value.id,
         valorDocumentoIdentidad: form.value.valorDocumentoIdentidad,
@@ -308,15 +393,81 @@ async function bulkDelete() {
   if (!selectedIds.value.length) return;
   if (!confirm(`¿Borrar ${selectedIds.value.length} seleccionados?`)) return;
   for (const id of selectedIds.value) {
-    try {
-      await api.delete(`/empleados/${id}`);
-    } catch {}
+    try { await api.delete(`/empleados/${id}`); } catch {}
   }
   await load();
 }
 
+/* ===== Acciones: movimientos (R5/R6) ===== */
+async function loadTiposMovimiento() {
+  try {
+    const { data } = await api.get("/tipos-movimiento");
+    tiposMovimiento.value = data; // [{id, nombre, tipoAccion}]
+  } catch (e) {
+    console.error("Error cargando tipos de movimiento:", e);
+  }
+}
+
+async function openMovs(e) {
+  movErr.value = "";
+  movsEmpleado.value = {
+    Id: e.Id,
+    Nombre: e.Nombre,
+    ValorDocumentoIdentidad: e.ValorDocumentoIdentidad,
+    SaldoVacaciones: e.SaldoVacaciones
+  };
+  try {
+    const { data } = await api.get(`/empleados/${e.Id}/movimientos`);
+    movs.value = data;
+    dlgMovs.value.showModal();
+  } catch (err) {
+    movErr.value = err?.response?.data?.detail || err.message;
+  }
+}
+
+function openNewMov(e) {
+  movErr.value = "";
+  movForm.value = { idEmpleado: e.Id, idTipoMovimiento: null, monto: null, username: "UsuarioScripts" };
+  movsEmpleado.value = {
+    Id: e.Id,
+    Nombre: e.Nombre,
+    ValorDocumentoIdentidad: e.ValorDocumentoIdentidad,
+    SaldoVacaciones: e.SaldoVacaciones
+  };
+  if (!tiposMovimiento.value.length) loadTiposMovimiento();
+  dlgNewMov.value.showModal();
+}
+
+async function saveMov() {
+  movErr.value = "";
+  if (!movForm.value.idTipoMovimiento || !movForm.value.monto || Number(movForm.value.monto) <= 0) {
+    movErr.value = "Seleccione un tipo y un monto > 0.";
+    return;
+  }
+  try {
+    await api.post(`/empleados/${movForm.value.idEmpleado}/movimientos`, {
+      idTipoMovimiento: movForm.value.idTipoMovimiento,
+      monto: Number(movForm.value.monto),
+      username: movForm.value.username,
+    });
+    dlgNewMov.value.close();
+    await load();
+    if (dlgMovs.value?.open) {
+      await openMovs({
+        Id: movsEmpleado.value.Id,
+        Nombre: movsEmpleado.value.Nombre,
+        ValorDocumentoIdentidad: movsEmpleado.value.ValorDocumentoIdentidad,
+        SaldoVacaciones: movsEmpleado.value.SaldoVacaciones
+      });
+    }
+  } catch (e) {
+    movErr.value = e?.response?.data?.detail || e.message;
+  }
+}
+
+/* ===== Montaje ===== */
 onMounted(async () => {
-  await Promise.all([load(), loadPuestos()]);
+  await Promise.all([load(), loadPuestos(), loadTiposMovimiento()]);
 });
 </script>
 
