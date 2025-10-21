@@ -79,12 +79,12 @@ def normalize_date(s: str) -> str:
 
 def get_error_text(conn: pyodbc.Connection, code: int) -> str:
     """
-    Devuelve el texto descriptivo asociado a un código de error (por ejemplo, 50001)
-    desde la tabla DBError. Si no se encuentra, retorna un mensaje genérico.
+    Devuelve la descripción asociada a un código de error (por ejemplo, 50001)
+    desde la tabla [Error]. Si no se encuentra, retorna un mensaje genérico.
     """
     try:
         with conn.cursor() as cursor:
-            cursor.execute("SELECT TextoError FROM dbo.DBError WHERE CodigoError = ?", code)
+            cursor.execute("SELECT Descripcion FROM dbo.[Error] WHERE Codigo = ?", code)
             row = cursor.fetchone()
             if row and row[0]:
                 return row[0]
@@ -93,9 +93,6 @@ def get_error_text(conn: pyodbc.Connection, code: int) -> str:
     except Exception as e:
         return f"Error al consultar descripción del código {code}: {e}"
 
-@app.get("/")
-def health():
-    return {"ok": True, "service": "API R"}
 
 
 # ---------- listar (con filtro opcional) ----------
