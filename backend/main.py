@@ -288,28 +288,71 @@ def empleados_update(id_empleado: int, body: EmpleadoUpdate, request: Request):
 
 # ---------- borrado lógico ----------
 @app.delete("/empleados/{id_empleado}")
-def empleados_delete(id_empleado: int, request: Request):
+def empleados_delete(id_empleado: int, request: Request, confirm: bool = True):
+    """
+    Si confirm=True -> ejecuta SP_BorrarEmpleadoLogico (evento 10)
+    Si confirm=False -> solo registra intento de borrado (evento 9)
+    """
     ip = request.client.host or "127.0.0.1"
-    user_id = 1  # o el usuario real si ya lo tienes
+    user_name = "admin"  # o tu variable de sesión real (Username en tabla Usuario)
 
     with get_db_connection() as conn:
         cur = conn.cursor()
+
+        # 🧩 Si el usuario CANCELA (confirm=False)
+        if not confirm:
+            # Obtenemos info del empleado para construir JSON
+            cur.execute("""
+                SELECT e.ValorDocumentoIdentidad, e.Nombre, p.Nombre AS Puesto, e.SaldoVacaciones
+                FROM dbo.Empleado e
+                JOIN dbo.Puesto p ON p.Id = e.IdPuesto
+                WHERE e.Id = ?
+            """, id_empleado)
+            row = cur.fetchone()
+            if not row:
+                return {"ok": True, "msg": "Empleado no encontrado para bitácora"}
+
+            descr = (
+                f'{{"doc":{row.ValorDocumentoIdentidad},'
+                f'"nombre":"{row.Nombre}",'
+                f'"puesto":"{row.Puesto}",'
+                f'"saldoVac":{row.SaldoVacaciones}}}'
+            )
+
+            # Registrar intento de borrado (evento 9)
+            cur.execute("""
+                DECLARE @rc INT;
+                EXEC dbo.SP_Bitacora_Add
+                    @inIdTipoEvento = 9,
+                    @inDescripcion  = ?,
+                    @inUserName     = ?,
+                    @inIP           = ?,
+                    @outResultCode  = @rc OUTPUT;
+                SELECT @rc;
+            """, (descr, user_name, ip))
+            rc = cur.fetchone()[0]
+            conn.commit()
+
+            return {"ok": True, "evento": 9, "rc": rc}
+
+        # 🧩 Si el usuario CONFIRMA (confirm=True)
         cur.execute("""
             DECLARE @rc INT;
             EXEC dbo.SP_BorrarEmpleadoLogico
-                @inIdEmpleado = ?,
-                @inUsuario    = ?,   -- INT o VARCHAR según tu SP
-                @inIP         = ?,
-                @outResultCode = @rc OUTPUT;
+                @inIdEmpleado   = ?,
+                @inUsuario      = ?,
+                @inIP           = ?,
+                @outResultCode  = @rc OUTPUT;
             SELECT @rc AS rc;
-        """, (id_empleado, user_id, ip))
+        """, (id_empleado, user_name, ip))
         rc = cur.fetchone()[0]
         conn.commit()
 
     if rc != 0:
         raise HTTPException(400, detail=f"SP_BorrarEmpleadoLogico retornó {rc}")
 
-    return {"ok": True, "id": id_empleado}
+    return {"ok": True, "id": id_empleado, "evento": 10, "rc": rc}
+
 
 
 #----------- Moviemientos de Vacaciones ----------
