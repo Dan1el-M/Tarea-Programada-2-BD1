@@ -1,5 +1,6 @@
 <!-- src/views/empleados.vue -->
 <template>
+  
   <section class="empleados-page">
     <div class="card">
       <!-- Toolbar -->
@@ -13,63 +14,39 @@
         <button class="btn" @click="load">Buscar</button>
         <button class="btn btn-primary" @click="openNew">Nuevo</button>
         <span class="spacer"></span>
-        <button
-          class="btn btn-danger"
-          :disabled="!selectedIds.length"
-          @click="bulkDelete"
-          title="Borrar seleccionados"
-        >
-          Borrar ({{ selectedIds.length }})
-        </button>
+        <!-- 🔥 Botón de borrar masivo eliminado -->
       </header>
 
       <p v-if="error" class="error">{{ error }}</p>
 
       <!-- Tabla -->
       <div class="table-wrap">
-        <table class="table">
+        <table class="table is-centered">
           <thead>
             <tr>
-              <th class="w-40">
-                <label class="check">
-                  <input type="checkbox" :checked="allSelected" @change="toggleAll" />
-                  <span></span>
-                </label>
-              </th>
-              <th>Id</th>
+              <!-- 🔥 Columna de checkboxes eliminada -->
               <th>Cédula</th>
               <th>Nombre</th>
               <th>Puesto</th>
-              <th>Salario/h</th>
-              <th>Fecha</th>
-              <th>Saldo Vac.</th>
               <th class="w-200">Acciones</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="e in rows" :key="e.Id">
-              <td>
-                <label class="check">
-                  <input type="checkbox" :value="e.Id" v-model="selectedIds" />
-                  <span></span>
-                </label>
-              </td>
-              <td>{{ e.Id }}</td>
+              <!-- 🔥 Celda de checkbox eliminada -->
               <td>{{ e.ValorDocumentoIdentidad }}</td>
               <td>{{ e.Nombre }}</td>
               <td>{{ e.NombrePuesto }}</td>
-              <td>{{ e.SalarioxHora }}</td>
-              <td>{{ (e.FechaContratacion || '').substring(0,10) }}</td>
-              <td>{{ e.SaldoVacaciones }}</td>
               <td class="actions-cell">
-                <button class="btn btn-sm" @click="openEdit(e)">Editar</button>
-                <button class="btn btn-sm" @click="openMovs(e)">Ver movs</button>
-                <button class="btn btn-sm btn-primary" @click="openNewMov(e)">Insertar mov</button>
-                <button class="btn btn-sm btn-danger" @click="del(e.Id)">Borrar</button>
+                <button class="btn btn-action" @click="openEdit(e)">Editar</button>
+                <button class="btn btn-action" @click="openMovs(e)">Ver movs</button>
+                <button class="btn btn-action is-primary" @click="openNewMov(e)">Insertar mov</button>
+                <button class="btn btn-action is-danger" @click="del(e.Id)">Borrar</button>
               </td>
             </tr>
             <tr v-if="!rows.length">
-              <td colspan="9" class="empty">Sin resultados</td>
+              <!-- ⬇️ Ajustado el colspan al número real de columnas -->
+              <td colspan="4" class="empty">Sin resultados</td>
             </tr>
           </tbody>
         </table>
@@ -117,7 +94,7 @@
         <p v-if="movErr" class="error">{{ movErr }}</p>
 
         <div class="table-wrap" style="max-height:360px">
-          <table class="table">
+          <table class="table is-centered">
             <thead>
               <tr>
                 <th>Fecha</th>
@@ -197,7 +174,6 @@ import api from "../axios";
 const q = ref("");
 const rows = ref([]);
 const error = ref("");
-const selectedIds = ref([]);
 
 const dlg = ref(null);
 const puestos = ref([]);
@@ -213,33 +189,6 @@ const form = ref({
 // v-model auxiliar para validar cédula como string y luego convertir
 const formCedula = ref("");
 
-// =========================
-// Helpers de validación
-// =========================
-
-// Normaliza nombres: quita acentos, lower, trim
-const normNombre = (s) =>
-  (s || "")
-    .normalize("NFD")
-    .replace(/\p{Diacritic}/gu, "")
-    .toLowerCase()
-    .trim();
-
-// ¿Existe otro registro con la misma cédula o nombre?
-function hayDuplicado(cedulaNum, nombreStr, idActual = null) {
-  const nNombre = normNombre(nombreStr);
-  return rows.value.some((e) => {
-    if (idActual != null && e.Id === idActual) return false; // permitirme a mí mismo al editar
-    const cedOK = e.ValorDocumentoIdentidad === cedulaNum;
-    const nomOK = normNombre(e.Nombre) === nNombre;
-    return cedOK || nomOK;
-  });
-}
-
-const allSelected = computed(
-  () => rows.value.length > 0 && selectedIds.value.length === rows.value.length
-);
-
 /* ===== Estado para Movimientos (R5/R6) ===== */
 const dlgMovs = ref(null);
 const dlgNewMov = ref(null);
@@ -251,22 +200,16 @@ const movForm = ref({ idEmpleado: null, idTipoMovimiento: null, monto: null, use
 const tiposMovimiento = ref([]);
 
 /* ===== Acciones: empleados ===== */
-function toggleAll(e) {
-  selectedIds.value = e.target.checked ? rows.value.map((r) => r.Id) : [];
-}
-
 async function load() {
   error.value = "";
   try {
     const { data } = await api.get("/empleados", { params: { filtro: q.value } });
     rows.value = data;
-    selectedIds.value = [];
   } catch (e) {
     error.value = e?.response?.data?.detail || e.message;
   }
 }
 
-// Ordena puestos alfabéticamente (es-ES, sin acentos)
 async function loadPuestos() {
   try {
     const { data } = await api.get("/puestos");
@@ -306,30 +249,9 @@ function validarFormulario() {
   const ced = formCedula.value.trim();
   const nom = (form.value.nombre || "").trim();
 
-  if (!ced || !/^\d+$/.test(ced)) {
-    valErr.value.cedula = "La cédula debe ser numérica.";
-  }
-  if (!nom || !/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/u.test(nom)) {
-    valErr.value.nombre = "El nombre solo puede contener letras y espacios.";
-  }
-  if (!form.value.idPuesto) {
-    valErr.value.puesto = "Seleccione un puesto.";
-  }
-
-  // Si lo básico pasó, chequear duplicados contra la lista cargada
-  if (Object.keys(valErr.value).length === 0) {
-    const cedNum = Number(ced);
-    if (hayDuplicado(cedNum, nom, form.value.id)) {
-      const dupCed = rows.value.some(
-        (e) => e.ValorDocumentoIdentidad === cedNum && e.Id !== form.value.id
-      );
-      const dupNom = rows.value.some(
-        (e) => normNombre(e.Nombre) === normNombre(nom) && e.Id !== form.value.id
-      );
-      if (dupCed) valErr.value.cedula = "Ya existe un empleado con esa cédula.";
-      if (dupNom) valErr.value.nombre = "Ya existe un empleado con ese nombre.";
-    }
-  }
+  if (!ced || !/^\d+$/.test(ced)) valErr.value.cedula = "La cédula debe ser numérica.";
+  if (!nom || !/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/u.test(nom)) valErr.value.nombre = "El nombre solo puede contener letras y espacios.";
+  if (!form.value.idPuesto) valErr.value.puesto = "Seleccione un puesto.";
 
   return Object.keys(valErr.value).length === 0;
 }
@@ -342,7 +264,6 @@ async function save() {
 
   try {
     if (!form.value.id) {
-      // INSERTAR (sin fecha de contratación)
       await api.post("/empleados", {
         valorDocumentoIdentidad: form.value.valorDocumentoIdentidad,
         nombre: form.value.nombre.trim(),
@@ -360,22 +281,8 @@ async function save() {
     close();
     await load();
   } catch (e) {
-    // Mapea respuestas del backend a los hints de campo
-    const det = e?.response?.data?.detail;
-    if (det && typeof det === "object") {
-      if (det.field === "cedula") valErr.value.cedula = det.message || "Dato duplicado.";
-      if (det.field === "nombre") valErr.value.nombre = det.message || "Dato duplicado.";
-      if (!det.field) error.value = det.message || JSON.stringify(det);
-    } else {
-      const msg = det || e?.response?.data?.detail || e.message || "Error al guardar.";
-      if (/c[eé]dula|DocumentoIdentidad/i.test(msg)) {
-        valErr.value.cedula = "Ya existe un empleado con esa cédula.";
-      } else if (/nombre/i.test(msg)) {
-        valErr.value.nombre = "Ya existe un empleado con ese nombre.";
-      } else {
-        error.value = msg;
-      }
-    }
+    const msg = e?.response?.data?.detail || e.message || "Error al guardar.";
+    error.value = msg;
   }
 }
 
@@ -387,15 +294,6 @@ async function del(id) {
   } catch (e) {
     error.value = e?.response?.data?.detail || e.message;
   }
-}
-
-async function bulkDelete() {
-  if (!selectedIds.value.length) return;
-  if (!confirm(`¿Borrar ${selectedIds.value.length} seleccionados?`)) return;
-  for (const id of selectedIds.value) {
-    try { await api.delete(`/empleados/${id}`); } catch {}
-  }
-  await load();
 }
 
 /* ===== Acciones: movimientos (R5/R6) ===== */
@@ -526,7 +424,24 @@ onMounted(async () => {
 .btn-primary:hover { background: #1d4ed8; }
 .btn-danger { background: #b91c1c; border-color: #991b1b; }
 .btn-danger:hover { background: #991b1b; }
-.btn-sm { padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+
+/* Botones de acciones (mismo tamaño/forma) */
+.actions-cell { display: flex; gap: 8px; align-items: center; }
+.btn-action {
+  height: 34px;
+  min-width: 110px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  background: #1f2329;
+  border: 1px solid #2a2f36;
+  color: #e5e7eb;
+}
+.btn-action:is(:hover) { background: #2a2f36; }
+.btn-action.is-primary { background: #2563eb; border-color: #2563eb; }
+.btn-action.is-primary:hover { background: #1d4ed8; }
+.btn-action.is-danger  { background: #b91c1c; border-color: #991b1b; }
+.btn-action.is-danger:hover { background: #991b1b; }
 
 /* --- Table --- */
 .table-wrap {
@@ -544,39 +459,20 @@ onMounted(async () => {
   top: 0;
   background: #12151a;
   border-bottom: 1px solid #242830;
-  text-align: left;
+  text-align: center;
   padding: 10px 12px;
   font-weight: 600;
   color: #cbd5e1;
+  
 }
 .table tbody td {
   border-top: 1px solid #1b1f26;
   padding: 10px 12px;
 }
 .table tbody tr:hover { background: #12151a; }
-.w-40 { width: 40px; }
-.w-200 { width: 200px; }
-.actions-cell { display: flex; gap: 6px; align-items: center; }
+.w-200 { width: 260px; } /* un poco más ancha para 4 botones */
 .empty { text-align: center; padding: 18px; color: #94a3b8; }
 
-/* --- Checkbox estilizado --- */
-.check { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; }
-.check input {
-  appearance: none;
-  width: 18px; height: 18px;
-  border: 2px solid #3a3f46;
-  border-radius: 5px;
-  background: #0f1114;
-  position: relative;
-  outline: none;
-  transition: all .15s;
-}
-.check input:checked { background: #2563eb; border-color: #2563eb; }
-.check input:checked::after {
-  content: ""; position: absolute; left: 4px; top: 0px;
-  width: 6px; height: 12px; border: solid #fff; border-width: 0 2px 2px 0;
-  transform: rotate(45deg);
-}
 .error { color: #f87171; margin: 6px 0 10px; }
 
 /* --- Modal --- */
@@ -591,4 +487,17 @@ onMounted(async () => {
 .modal-body label { display: grid; gap: 6px; }
 .hint { color:#f87171; font-size:12px; margin-top:2px; display:block; }
 .actions { display:flex; justify-content:flex-end; gap:8px; margin-top:6px; }
+
+/* Centrar encabezados y celdas de cualquier tabla con la clase is-centered */
+.table.is-centered thead th,
+.table.is-centered tbody td {
+  text-align: center;
+}
+
+/* La celda de acciones usa flex: centramos los botones */
+.table.is-centered .actions-cell {
+  justify-content: center;
+}
+
+
 </style>
