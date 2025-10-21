@@ -2,7 +2,7 @@
 import pyodbc
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field, constr
+from pydantic import BaseModel, Field, conint, constr
 from typing import Annotated
 from datetime import datetime
 
@@ -143,9 +143,18 @@ class SolicitudVacaciones(BaseModel):
     username: str    # quien postea
 
 class EmpleadoIn(BaseModel):
-    valorDocumentoIdentidad: int
-    nombre: Annotated[str, Field(min_length=1, strip_whitespace=True)]
-    idPuesto: int
+    valorDocumentoIdentidad: Annotated[int, Field(strict=True, ge=1, description="Solo números positivos")]
+    nombre: Annotated[
+        str,
+        Field(
+            strip_whitespace=True,
+            min_length=1,
+            pattern=r"^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$",
+            description="Solo letras y espacios"
+        ),
+    ]
+    idPuesto: Annotated[int, Field(strict=True, ge=1, description="Id de puesto válido")]
+    
 class EmpleadoUpdate(BaseModel):
     empleadoId: int
     valorDocumentoIdentidad: int

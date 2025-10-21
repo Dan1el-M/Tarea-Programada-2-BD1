@@ -132,6 +132,29 @@ const form = ref({
 // v-model auxiliar para validar cédula como string y luego convertir
 const formCedula = ref("");
 
+// =========================
+// Helpers de validación
+// =========================
+
+// Normaliza nombres: quita acentos, lower, trim
+const normNombre = (s) =>
+  (s || "")
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .toLowerCase()
+    .trim();
+
+// ¿Existe otro registro con la misma cédula o nombre?
+function hayDuplicado(cedulaNum, nombreStr, idActual = null) {
+  const nNombre = normNombre(nombreStr);
+  return rows.value.some((e) => {
+    if (idActual != null && e.Id === idActual) return false; // permitirme a mí mismo al editar
+    const cedOK = e.ValorDocumentoIdentidad === cedulaNum;
+    const nomOK = normNombre(e.Nombre) === nNombre;
+    return cedOK || nomOK;
+  });
+}
+
 const allSelected = computed(
   () => rows.value.length > 0 && selectedIds.value.length === rows.value.length
 );
@@ -151,11 +174,13 @@ async function load() {
   }
 }
 
+// Ordena puestos alfabéticamente (es-ES, sin acentos)
 async function loadPuestos() {
   try {
     const { data } = await api.get("/puestos");
-    // se espera [{id, nombre}]
-    puestos.value = data;
+    puestos.value = (data || []).slice().sort((a, b) =>
+      a.nombre.localeCompare(b.nombre, "es", { sensitivity: "base" })
+    );
   } catch (e) {
     console.error("Error cargando puestos:", e);
   }
@@ -198,11 +223,26 @@ function validarFormulario() {
   if (!ced || !/^\d+$/.test(ced)) {
     valErr.value.cedula = "La cédula debe ser numérica.";
   }
-  if (!nom || !/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/.test(nom)) {
+  if (!nom || !/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/u.test(nom)) {
     valErr.value.nombre = "El nombre solo puede contener letras y espacios.";
   }
   if (!form.value.idPuesto) {
     valErr.value.puesto = "Seleccione un puesto.";
+  }
+
+  // Si lo básico pasó, chequear duplicados contra la lista cargada
+  if (Object.keys(valErr.value).length === 0) {
+    const cedNum = Number(ced);
+    if (hayDuplicado(cedNum, nom, form.value.id)) {
+      const dupCed = rows.value.some(
+        (e) => e.ValorDocumentoIdentidad === cedNum && e.Id !== form.value.id
+      );
+      const dupNom = rows.value.some(
+        (e) => normNombre(e.Nombre) === normNombre(nom) && e.Id !== form.value.id
+      );
+      if (dupCed) valErr.value.cedula = "Ya existe un empleado con esa cédula.";
+      if (dupNom) valErr.value.nombre = "Ya existe un empleado con ese nombre.";
+    }
   }
 
   return Object.keys(valErr.value).length === 0;
@@ -217,7 +257,6 @@ async function save() {
   try {
     if (!form.value.id) {
       // INSERTAR (sin fecha de contratación)
-
       await api.post("/empleados", {
         valorDocumentoIdentidad: form.value.valorDocumentoIdentidad,
         nombre: form.value.nombre.trim(),
@@ -236,7 +275,22 @@ async function save() {
     close();
     await load();
   } catch (e) {
-    error.value = e?.response?.data?.detail || e.message;
+    // Mapea respuestas del backend a los hints de campo
+    const det = e?.response?.data?.detail;
+    if (det && typeof det === "object") {
+      if (det.field === "cedula") valErr.value.cedula = det.message || "Dato duplicado.";
+      if (det.field === "nombre") valErr.value.nombre = det.message || "Dato duplicado.";
+      if (!det.field) error.value = det.message || JSON.stringify(det);
+    } else {
+      const msg = det || e?.response?.data?.detail || e.message || "Error al guardar.";
+      if (/c[eé]dula|DocumentoIdentidad/i.test(msg)) {
+        valErr.value.cedula = "Ya existe un empleado con esa cédula.";
+      } else if (/nombre/i.test(msg)) {
+        valErr.value.nombre = "Ya existe un empleado con ese nombre.";
+      } else {
+        error.value = msg;
+      }
+    }
   }
 }
 
