@@ -7,7 +7,7 @@ from typing import Annotated
 from datetime import datetime
 
 # ====== CONFIGURACIÓN (ajusta estos valores) =======================
-DB_SERVER    = "localhost,1433"     # ej: "localhost,1433" o "MIHOST\\SQLEXPRESS"
+DB_SERVER    = "25.4.109.245,1433"     # ej: "localhost,1433" o "MIHOST\\SQLEXPRESS"
 DB_NAMEBD    = "Tarea 2 BD1"
 DB_USER      = "admin"
 DB_PASSWORD  = "admin"
