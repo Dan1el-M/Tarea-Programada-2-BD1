@@ -7,7 +7,7 @@ from typing import Annotated
 from datetime import datetime
 
 # ====== CONFIGURACIÓN (ajusta estos valores) =======================
-DB_SERVER    = "25.4.109.245,1433"     # ej: "localhost,1433" o "MIHOST\\SQLEXPRESS"
+DB_SERVER    = "localhost,1433"     # ej: "localhost,1433" o "MIHOST\\SQLEXPRESS"
 DB_NAMEBD    = "Tarea 2 BD1"
 DB_USER      = "admin"
 DB_PASSWORD  = "admin"
@@ -87,7 +87,7 @@ def get_error_text(conn: pyodbc.Connection, code: int) -> str:
             cursor.execute("SELECT Descripcion FROM dbo.[Error] WHERE Codigo = ?", code)
             row = cursor.fetchone()
             if row and row[0]:
-                return row[0]
+                return f"Error {code} - {row[0]}"
             else:
                 return f"Error desconocido (código {code})"
     except Exception as e:
@@ -206,10 +206,10 @@ async def login(body: LoginIn):
 
         mensajes = {
             0: "Login exitoso",
-            50001: "Usuario no existe",
-            50002: "Contraseña incorrecta",
-            50003: f"(“Demasiados intentos de login, intente de nuevo dentro de {tiempo} minutos",
-            50008: "Error interno en la base de datos",
+            50001: "50001 - Username no existe",
+            50002: "50002 - Password no existe",
+            50003: f"50003 - Login deshabilitado, intente de nuevo dentro de {tiempo} minutos",
+            50008: "50008 - Error de base de datos",
         }
         mensaje = mensajes.get(rc, f"Error desconocido ({rc})")
 
@@ -280,7 +280,7 @@ def empleados_update(id_empleado: int, body: EmpleadoUpdate, request: Request):
             ip
         ))
         if rc != 0:
-            raise HTTPException(400, f"SP_ActualizarEmpleado retornó {rc}")
+            raise HTTPException(400, detail=get_error_text(conn, rc))
         return {"ok": True}
 
 # ---------- borrado lógico ----------
@@ -346,7 +346,7 @@ def empleados_delete(id_empleado: int, request: Request, confirm: bool = True):
         conn.commit()
 
     if rc != 0:
-        raise HTTPException(400, detail=f"SP_BorrarEmpleadoLogico retornó {rc}")
+        raise HTTPException(400, detail=get_error_text(conn, rc))
 
     return {"ok": True, "id": id_empleado, "evento": 10, "rc": rc}
 

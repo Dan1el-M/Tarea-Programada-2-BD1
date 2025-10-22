@@ -16,9 +16,6 @@
         <span class="spacer"></span>
         <!-- 🔥 Botón de borrar masivo eliminado -->
       </header>
-
-      <p v-if="error" class="error">{{ error }}</p>
-
       <!-- Tabla -->
       <div class="table-wrap">
         <table class="table is-centered">
@@ -33,7 +30,6 @@
           </thead>
           <tbody>
             <tr v-for="e in rows" :key="e.Id">
-              <!-- 🔥 Celda de checkbox eliminada -->
               <td>{{ e.ValorDocumentoIdentidad }}</td>
               <td>{{ e.Nombre }}</td>
               <td>{{ e.NombrePuesto }}</td>
@@ -41,7 +37,7 @@
                 <button class="btn btn-action" @click="openEdit(e)">Editar</button>
                 <button class="btn btn-action" @click="openMovs(e)">Ver movs</button>
                 <button class="btn btn-action is-primary" @click="openNewMov(e)">Insertar mov</button>
-                <button class="btn btn-action is-danger" @click="del(e.Id)">Borrar</button>
+                <button class="btn btn-action is-danger" @click="del(e)">Borrar</button>
               </td>
             </tr>
             <tr v-if="!rows.length">
@@ -57,7 +53,7 @@
     <dialog ref="dlg" class="modal">
       <form @submit.prevent="save" class="modal-body">
         <h3>{{ form.id ? 'Editar' : 'Nuevo' }} empleado</h3>
-
+        
         <label>
           <span>Cédula</span>
           <input v-model.trim="formCedula" class="input" placeholder="Solo números" />
@@ -78,6 +74,9 @@
           </select>
           <small v-if="valErr.puesto" class="hint">{{ valErr.puesto }}</small>
         </label>
+
+        <p v-if="error" class="error">{{ error }}</p>
+
 
         <footer class="actions">
           <button type="button" class="btn" @click="close">Cancelar</button>
@@ -147,7 +146,7 @@
 
         <label>
           <span>Monto</span>
-          <input v-model.number="movForm.monto" class="input" type="number" min="0.5" step="0.5" />
+          <input v-model.number="movForm.monto" class="input" type="number" min="1" step="1" />
         </label>
 
         <label>
@@ -199,6 +198,7 @@ const movsEmpleado = ref({ Id: null, Nombre: "", ValorDocumentoIdentidad: null, 
 const movForm = ref({ idEmpleado: null, idTipoMovimiento: null, monto: null, username: "UsuarioScripts" });
 const tiposMovimiento = ref([]);
 
+
 /* ===== Acciones: empleados ===== */
 async function load() {
   error.value = "";
@@ -225,6 +225,7 @@ function openNew() {
   valErr.value = {};
   form.value = { id: null, valorDocumentoIdentidad: null, nombre: "", idPuesto: null };
   formCedula.value = "";
+  error.value = "";
   dlg.value.showModal();
 }
 
@@ -236,6 +237,7 @@ function openEdit(e) {
     nombre: e.Nombre,
     idPuesto: e.IdPuesto,
   };
+  error.value = "";
   formCedula.value = String(e.ValorDocumentoIdentidad || "");
   dlg.value.showModal();
 }
@@ -249,8 +251,8 @@ function validarFormulario() {
   const ced = formCedula.value.trim();
   const nom = (form.value.nombre || "").trim();
 
-  if (!ced || !/^\d+$/.test(ced)) valErr.value.cedula = "La cédula debe ser numérica.";
-  if (!nom || !/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/u.test(nom)) valErr.value.nombre = "El nombre solo puede contener letras y espacios.";
+  if (!ced || !/^\d+$/.test(ced)) valErr.value.cedula = "Error 50010 - Valor de documento de identidad no numérico";
+  if (!nom || !/^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ ]+$/u.test(nom)) valErr.value.nombre = "Error 50009 - Nombre de empleado no alfabético";
   if (!form.value.idPuesto) valErr.value.puesto = "Seleccione un puesto.";
 
   return Object.keys(valErr.value).length === 0;
@@ -286,23 +288,22 @@ async function save() {
   }
 }
 
-async function del(id) {
-  const ok = confirm("¿Borrar este empleado (lógico)?");
+async function del(e) {
+  const mensaje = `Cédula: ${e.ValorDocumentoIdentidad}\nNombre: ${e.Nombre}\n\n¿Confirma que desea borrar este empleado?`;
+  const ok = confirm(mensaje);
 
   // llama siempre al backend: con confirm=true borra; con confirm=false solo registra evento 9
-  const url = `/empleados/${id}?confirm=${ok ? 'true' : 'false'}`;
+  const url = `/empleados/${e.Id}?confirm=${ok ? 'true' : 'false'}`;
 
   try {
     await api.delete(url);
     if (ok) {
-      // solo recargar si se borró
-      await load();
+      await load(); // recargar solo si se borró
     }
-  } catch (e) {
-    error.value = e?.response?.data?.detail || e.message;
+  } catch (err) {
+    error.value = err?.response?.data?.detail || err.message;
   }
 }
-
 
 /* ===== Acciones: movimientos (R5/R6) ===== */
 async function loadTiposMovimiento() {
@@ -370,6 +371,7 @@ async function saveMov() {
     movErr.value = e?.response?.data?.detail || e.message;
   }
 }
+
 
 /* ===== Montaje ===== */
 onMounted(async () => {
