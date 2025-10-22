@@ -14,7 +14,7 @@
         <button class="btn" @click="load">Buscar</button>
         <button class="btn btn-primary" @click="openNew">Nuevo</button>
         <span class="spacer"></span>
-        <!-- 🔥 Botón de borrar masivo eliminado -->
+        <button class="btn btn-danger btn-logout" @click="logout">Logout</button> 
       </header>
       <!-- Tabla -->
       <div class="table-wrap">
@@ -167,6 +167,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from "vue";
+import { useRouter } from "vue-router";
 import api from "../axios";
 
 /* ===== Estado base (empleados) ===== */
@@ -198,6 +199,8 @@ const movsEmpleado = ref({ Id: null, Nombre: "", ValorDocumentoIdentidad: null, 
 const movForm = ref({ idEmpleado: null, idTipoMovimiento: null, monto: null, username: "UsuarioScripts" });
 const tiposMovimiento = ref([]);
 
+/* ===== Acción: logout ===== */
+const router = useRouter();
 
 /* ===== Acciones: empleados ===== */
 async function load() {
@@ -220,6 +223,20 @@ async function loadPuestos() {
     console.error("Error cargando puestos:", e);
   }
 }
+
+function logout() {
+  try {
+    // Limpia credenciales típicas (ajusta si usas otras claves)
+    localStorage.removeItem("token");
+    localStorage.removeItem("user");
+    localStorage.removeItem("username");
+    sessionStorage.clear();
+  } finally {
+    // Redirige al login (ajusta la ruta o el name si tu router usa nombres)
+    router.push("/login");   // o: router.push({ name: "login" })
+  }
+}
+
 
 function openNew() {
   valErr.value = {};
@@ -452,6 +469,9 @@ onMounted(async () => {
 .btn-action.is-primary:hover { background: #1d4ed8; }
 .btn-action.is-danger  { background: #b91c1c; border-color: #991b1b; }
 .btn-action.is-danger:hover { background: #991b1b; }
+/* opcional */
+.btn-logout { min-width: 110px; height: 36px; }
+
 
 /* --- Table --- */
 .table-wrap {
